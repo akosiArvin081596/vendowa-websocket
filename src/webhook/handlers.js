@@ -1,4 +1,4 @@
-const { broadcastEvent, SYNC_EVENTS } = require('../socket/handlers');
+const { broadcastEvent, sendToUser, sendToRole, sendToStore, SYNC_EVENTS } = require('../socket/handlers');
 const logger = require('../utils/logger');
 
 /**
@@ -75,6 +75,66 @@ function formatEventLog(event, data) {
         message: `Category deleted: ID ${u(data.id)}`,
         context: { categoryId: data.id, userId: data.user_id },
       };
+    case SYNC_EVENTS.PAYMENT_CREATED:
+      return {
+        tag: 'PAYMENT',
+        message: `Payment created: ID ${u(data.id)} (${u(data.payment_method)})`,
+        context: { paymentId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.PAYMENT_UPDATED:
+      return {
+        tag: 'PAYMENT',
+        message: `Payment updated: ID ${u(data.id)} -> ${u(data.status)}`,
+        context: { paymentId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.CUSTOMER_CREATED:
+      return {
+        tag: 'CUSTOMER',
+        message: `Customer created: "${u(data.name)}" (ID: ${u(data.id)})`,
+        context: { customerId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.CUSTOMER_UPDATED:
+      return {
+        tag: 'CUSTOMER',
+        message: `Customer updated: "${u(data.name)}" (ID: ${u(data.id)})`,
+        context: { customerId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.CUSTOMER_DELETED:
+      return {
+        tag: 'CUSTOMER',
+        message: `Customer deleted: ID ${u(data.id)}`,
+        context: { customerId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.CREDIT_ACCOUNT_CREATED:
+      return {
+        tag: 'CREDIT',
+        message: `Credit account created: "${u(data.customer_name || data.name)}" (ID: ${u(data.id)})`,
+        context: { creditAccountId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.CREDIT_ACCOUNT_UPDATED:
+      return {
+        tag: 'CREDIT',
+        message: `Credit account updated: ID ${u(data.id)}`,
+        context: { creditAccountId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.CREDIT_ACCOUNT_DELETED:
+      return {
+        tag: 'CREDIT',
+        message: `Credit account deleted: ID ${u(data.id)}`,
+        context: { creditAccountId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.CASH_TRANSACTION_CREATED:
+      return {
+        tag: 'CASH',
+        message: `Cash transaction: ${u(data.type)} of ${u(data.amount)}`,
+        context: { transactionId: data.id, userId: data.user_id },
+      };
+    case SYNC_EVENTS.NOTIFICATION:
+      return {
+        tag: 'NOTIFICATION',
+        message: `System notification: ${u(data.title || data.message)}`,
+        context: { userId: data.user_id },
+      };
     default:
       return null;
   }
@@ -105,8 +165,20 @@ function handleWebhookEvent(io, event, data) {
     _serverTimestamp: Date.now(),
   };
 
-  // Broadcast to all connected clients
-  broadcastEvent(io, event, enrichedData);
+  // Extract and remove internal routing metadata before sending to clients
+  const { _target, ...clientData } = enrichedData;
+
+  // Route based on target metadata from Laravel
+  if (_target?.userId) {
+    sendToUser(io, _target.userId, event, clientData);
+  } else if (_target?.storeId) {
+    sendToStore(io, _target.storeId, event, clientData);
+  } else if (_target?.role) {
+    sendToRole(io, _target.role, event, clientData);
+  } else {
+    // Default: broadcast to all (existing behavior)
+    broadcastEvent(io, event, clientData);
+  }
 
   return {
     broadcasted: true,

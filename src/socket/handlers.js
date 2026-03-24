@@ -22,6 +22,26 @@ const SYNC_EVENTS = {
   CATEGORY_CREATED: 'category:created',
   CATEGORY_UPDATED: 'category:updated',
   CATEGORY_DELETED: 'category:deleted',
+
+  // Payment events
+  PAYMENT_CREATED: 'payment:created',
+  PAYMENT_UPDATED: 'payment:updated',
+
+  // Customer events
+  CUSTOMER_CREATED: 'customer:created',
+  CUSTOMER_UPDATED: 'customer:updated',
+  CUSTOMER_DELETED: 'customer:deleted',
+
+  // Credit account events
+  CREDIT_ACCOUNT_CREATED: 'credit_account:created',
+  CREDIT_ACCOUNT_UPDATED: 'credit_account:updated',
+  CREDIT_ACCOUNT_DELETED: 'credit_account:deleted',
+
+  // Cash transaction events
+  CASH_TRANSACTION_CREATED: 'cash_transaction:created',
+
+  // System notification
+  NOTIFICATION: 'notification',
 };
 
 /**
@@ -55,6 +75,14 @@ function sendToRole(io, role, event, data) {
 }
 
 /**
+ * Send event to users in a specific store
+ */
+function sendToStore(io, storeId, event, data) {
+  logger.debug(`Sending ${event} to store ${storeId}`);
+  io.to(`store:${storeId}`).emit(event, data);
+}
+
+/**
  * Get connected clients count
  */
 async function getConnectedClients(io) {
@@ -70,5 +98,6 @@ module.exports = {
   broadcastEvent,
   sendToUser,
   sendToRole,
+  sendToStore,
   getConnectedClients,
 };

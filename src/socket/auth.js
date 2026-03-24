@@ -68,6 +68,12 @@ async function authenticateSocket(socket, next) {
     socket.userName = user.name;
     socket.isGuest = false;
 
+    // Attach store context if provided
+    const storeId = socket.handshake.auth.storeId;
+    if (storeId) {
+      socket.storeId = storeId;
+    }
+
     // Auth success — connection log handled in setupSocketAuth
     next();
   } catch (err) {
@@ -99,6 +105,9 @@ function setupSocketAuth(io) {
     if (socket.userRole) {
       socket.join(`role:${socket.userRole}`);
     }
+    if (socket.storeId) {
+      socket.join(`store:${socket.storeId}`);
+    }
 
     // Simple connection log for authenticated users only
     if (!socket.isGuest) {
@@ -108,6 +117,16 @@ function setupSocketAuth(io) {
         userContext,
       );
     }
+
+    // Handle dynamic store context switching
+    socket.on('store:join', (storeId) => {
+      if (socket.storeId) {
+        socket.leave(`store:${socket.storeId}`);
+      }
+      socket.storeId = storeId;
+      socket.join(`store:${storeId}`);
+      logger.debug(`User ${socket.userId} joined store:${storeId}`);
+    });
 
     // Handle ping for connection health check
     socket.on('ping', () => {

@@ -3,6 +3,7 @@ const { verifySignature } = require('./verify');
 const { handleWebhookEvent } = require('./handlers');
 const { getConnectedClients } = require('../socket/handlers');
 const { getRecentLogs } = require('../utils/log-store');
+const { rateLimit } = require('../middleware/rate-limit');
 const logger = require('../utils/logger');
 
 const renderLogsUi = () => `<!doctype html>
@@ -360,7 +361,7 @@ function createWebhookRoutes(io) {
    * Main webhook endpoint for Laravel events
    * POST /webhook/events
    */
-  router.post('/events', verifySignature, (req, res) => {
+  router.post('/events', rateLimit, verifySignature, (req, res) => {
     const { event, data } = req.body;
 
     if (!event) {
@@ -447,7 +448,7 @@ function createWebhookRoutes(io) {
    * Batch events endpoint for multiple events
    * POST /webhook/batch
    */
-  router.post('/batch', verifySignature, (req, res) => {
+  router.post('/batch', rateLimit, verifySignature, (req, res) => {
     const { events } = req.body;
 
     if (!Array.isArray(events)) {

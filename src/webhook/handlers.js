@@ -129,6 +129,24 @@ function formatEventLog(event, data) {
         message: `Cash transaction: ${u(data.type)} of ${u(data.amount)}`,
         context: { transactionId: data.id, userId: data.user_id },
       };
+    case SYNC_EVENTS.NOTIFICATION_CREATED:
+      return {
+        tag: 'NOTIFICATION',
+        message: `[${u(data.type)}] ${u(data.title)} -> User ${u(data.user_id)}`,
+        context: { userId: data.user_id, notificationType: data.type, severity: data.severity },
+      };
+    case SYNC_EVENTS.NOTIFICATION_READ:
+      return {
+        tag: 'NOTIFICATION',
+        message: `Notification ${u(data.id)} marked as read -> User ${u(data.user_id)}`,
+        context: { userId: data.user_id, notificationId: data.id },
+      };
+    case SYNC_EVENTS.NOTIFICATION_READ_ALL:
+      return {
+        tag: 'NOTIFICATION',
+        message: `All notifications marked as read -> User ${u(data.user_id)}`,
+        context: { userId: data.user_id },
+      };
     case SYNC_EVENTS.NOTIFICATION:
       return {
         tag: 'NOTIFICATION',

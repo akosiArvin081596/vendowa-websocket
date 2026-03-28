@@ -40,7 +40,12 @@ const SYNC_EVENTS = {
   // Cash transaction events
   CASH_TRANSACTION_CREATED: 'cash_transaction:created',
 
-  // System notification
+  // Persistent notification events
+  NOTIFICATION_CREATED: 'notification:created',
+  NOTIFICATION_READ: 'notification:read',
+  NOTIFICATION_READ_ALL: 'notification:read_all',
+
+  // System notification (legacy transient)
   NOTIFICATION: 'notification',
 };
 

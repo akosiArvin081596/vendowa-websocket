@@ -1,8 +1,10 @@
 const express = require('express');
-const { verifySignature } = require('./verify');
+const config = require('../config');
+const { version } = require('../../package.json');
+const { createVerifySignature } = require('./verify');
 const { handleWebhookEvent } = require('./handlers');
-const { getConnectedClients } = require('../socket/handlers');
 const { getRecentLogs } = require('../utils/log-store');
+const { requireAdminToken, requireDebugEnabled } = require('../utils/admin-auth');
 const logger = require('../utils/logger');
 
 const renderLogsUi = () => `<!doctype html>
@@ -41,7 +43,7 @@ const renderLogsUi = () => `<!doctype html>
       font-weight: 600;
       letter-spacing: 0.2px;
     }
-    .controls {
+    .controls, #tokenForm {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
@@ -143,6 +145,10 @@ const renderLogsUi = () => `<!doctype html>
           <option value="DEBUG">Debug</option>
         </select>
         <input id="searchInput" type="search" placeholder="Search logs">
+        <form id="tokenForm" autocomplete="off">
+          <input id="tokenInput" type="password" placeholder="Admin token" autocomplete="off">
+          <button id="tokenBtn" type="submit">Unlock</button>
+        </form>
         <button id="pauseBtn" type="button" data-active="false">Pause</button>
         <button id="refreshBtn" type="button">Refresh</button>
         <button id="clearBtn" type="button">Clear</button>
@@ -162,6 +168,11 @@ const renderLogsUi = () => `<!doctype html>
     const pauseBtn = document.getElementById('pauseBtn');
     const refreshBtn = document.getElementById('refreshBtn');
     const clearBtn = document.getElementById('clearBtn');
+    const tokenForm = document.getElementById('tokenForm');
+    const tokenInput = document.getElementById('tokenInput');
+
+    // The admin token is kept in memory only, never in storage or the URL.
+    let adminToken = '';
 
     let isPaused = false;
     let allLogs = [];
@@ -293,9 +304,31 @@ const renderLogsUi = () => `<!doctype html>
       transports: ['websocket', 'polling'],
     });
 
-    socket.on('connect', () => {
-      statusText.textContent = 'Connected';
-      socket.emit('logs:subscribe');
+    const subscribe = () => {
+      if (!adminToken) {
+        statusText.textContent = 'Enter the admin token to view logs.';
+        return;
+      }
+      statusText.textContent = 'Connecting…';
+      socket.emit('logs:subscribe', { token: adminToken }, (result) => {
+        if (!result || !result.ok) {
+          adminToken = '';
+          statusText.textContent = 'Admin token rejected.';
+        }
+      });
+    };
+
+    socket.on('connect', subscribe);
+
+    tokenForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      adminToken = tokenInput.value.trim();
+      tokenInput.value = '';
+      if (!socket.connected) {
+        socket.connect();
+      } else {
+        subscribe();
+      }
     });
 
     socket.on('disconnect', () => {
@@ -353,8 +386,10 @@ const renderLogsUi = () => `<!doctype html>
 /**
  * Create webhook routes
  */
-function createWebhookRoutes(io) {
+function createWebhookRoutes(io, cfg = config) {
   const router = express.Router();
+  const verifySignature = createVerifySignature(cfg);
+  const adminOnly = requireAdminToken(cfg, logger);
 
   /**
    * Main webhook endpoint for Laravel events
@@ -387,31 +422,18 @@ function createWebhookRoutes(io) {
   });
 
   /**
-   * Health check endpoint (no auth required)
+   * Health check endpoint (public): status and version only
    * GET /webhook/health
    */
-  router.get('/health', async (req, res) => {
-    try {
-      const clients = await getConnectedClients(io);
-      res.json({
-        status: 'ok',
-        timestamp: Date.now(),
-        connections: clients.total,
-        uniqueUsers: clients.users.length,
-      });
-    } catch (err) {
-      res.status(500).json({
-        status: 'error',
-        error: err.message
-      });
-    }
+  router.get('/health', (req, res) => {
+    res.json({ status: 'ok', version });
   });
 
   /**
    * Debug endpoint - shows detailed connection info
-   * GET /webhook/debug
+   * GET /webhook/debug (DEBUG_ROUTES_ENABLED + ADMIN_TOKEN)
    */
-  router.get('/debug', async (req, res) => {
+  router.get('/debug', adminOnly, async (req, res) => {
     try {
       const allSockets = await io.fetchSockets();
       const broadcastRoom = io.sockets.adapter.rooms.get('broadcast');
@@ -436,9 +458,10 @@ function createWebhookRoutes(io) {
         connections,
       });
     } catch (err) {
+      logger.error(`Error building debug info: ${err.message}`);
       res.status(500).json({
         status: 'error',
-        error: err.message
+        error: 'Internal server error'
       });
     }
   });
@@ -476,9 +499,9 @@ function createWebhookRoutes(io) {
 
   /**
    * Logs endpoint for the UI
-   * GET /webhook/logs
+   * GET /webhook/logs (DEBUG_ROUTES_ENABLED + ADMIN_TOKEN)
    */
-  router.get('/logs', (req, res) => {
+  router.get('/logs', adminOnly, (req, res) => {
     const logs = getRecentLogs();
     res.json({
       status: 'ok',
@@ -489,9 +512,11 @@ function createWebhookRoutes(io) {
 
   /**
    * Simple UI for viewing logs
-   * GET /webhook/logs/ui
+   * GET /webhook/logs/ui (DEBUG_ROUTES_ENABLED)
+   * The page holds no data: it asks for the admin token, and the log
+   * stream it opens checks that token on the socket.
    */
-  router.get('/logs/ui', (req, res) => {
+  router.get('/logs/ui', requireDebugEnabled(cfg), (req, res) => {
     res.type('html').send(renderLogsUi());
   });
 

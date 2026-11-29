@@ -1,15 +1,16 @@
 const config = require('../config');
 const logger = require('../utils/logger');
 const { getRecentLogs } = require('../utils/log-store');
+const { isDebugEnabled, tokensMatch, getFailureLimiter } = require('../utils/admin-auth');
 
 /**
  * Validate Sanctum token via Laravel API
  * @param {string} token - The Sanctum token
  * @returns {Promise<object|null>} User data or null if invalid
  */
-async function validateTokenWithLaravel(token) {
+async function validateTokenWithLaravel(token, cfg = config) {
   try {
-    const response = await fetch(`${config.laravelApiUrl}/auth/me`, {
+    const response = await fetch(`${cfg.laravelApiUrl}/auth/me`, {
       method: 'GET',
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -25,7 +26,9 @@ async function validateTokenWithLaravel(token) {
     const data = await response.json();
     return data.user || data;
   } catch (err) {
-    logger.error(`Error validating token with Laravel: ${err.message}`);
+    // Never log err.message here: a malformed token can end up inside it.
+    const code = err && err.cause && err.cause.code ? ` (${err.cause.code})` : '';
+    logger.error(`Error validating token with Laravel: ${err && err.name ? err.name : 'Error'}${code}`);
     return null;
   }
 }
@@ -35,7 +38,11 @@ async function validateTokenWithLaravel(token) {
  * Validates Sanctum token via Laravel API
  * Allows guest connections for public events (e.g., product updates)
  */
-async function authenticateSocket(socket, next) {
+function createSocketAuthenticator(cfg = config) {
+  return (socket, next) => authenticateSocket(socket, next, cfg);
+}
+
+async function authenticateSocket(socket, next, cfg = config) {
   const token = socket.handshake.auth.token;
   const isGuest = socket.handshake.auth.guest === true;
 
@@ -54,7 +61,7 @@ async function authenticateSocket(socket, next) {
   }
 
   try {
-    const user = await validateTokenWithLaravel(token);
+    const user = await validateTokenWithLaravel(token, cfg);
 
     if (!user) {
       console.warn('[WARN] Socket authentication failed: Invalid or expired token');
@@ -79,9 +86,9 @@ async function authenticateSocket(socket, next) {
 /**
  * Setup socket authentication and connection handling
  */
-function setupSocketAuth(io) {
+function setupSocketAuth(io, cfg = config) {
   // Apply authentication middleware
-  io.use(authenticateSocket);
+  io.use(createSocketAuthenticator(cfg));
 
   io.on('connection', async (socket) => {
     const userType = socket.isGuest ? 'GUEST' : 'USER';
@@ -134,14 +141,43 @@ function setupSocketAuth(io) {
       });
     };
 
-    socket.on('logs:subscribe', () => {
+    // The log stream is the socket side of /webhook/logs: it needs
+    // DEBUG_ROUTES_ENABLED and the admin token, sent as { token }.
+    let logsAuthorized = false;
+
+    socket.on('logs:subscribe', (payload, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      if (!isDebugEnabled(cfg)) {
+        return reply({ ok: false, error: 'Not found' });
+      }
+      const limiter = getFailureLimiter(cfg);
+      const clientKey = socket.handshake.address || 'unknown';
+      if (limiter.isBlocked(clientKey)) {
+        reply({ ok: false, error: 'Too many attempts' });
+        return socket.disconnect(true);
+      }
+      const provided = payload && typeof payload === 'object' ? payload.token : undefined;
+      if (!tokensMatch(provided, cfg.adminToken)) {
+        limiter.recordFailure(clientKey);
+        console.warn('[WARN] Logs subscription rejected: invalid admin token');
+        reply({ ok: false, error: 'Unauthorized' });
+        // One try per connection, so the token can't be guessed over one socket.
+        return socket.disconnect(true);
+      }
+      logsAuthorized = true;
       socket.join('logs-ui');
+      reply({ ok: true });
       sendLogsSnapshot();
     });
 
-    socket.on('logs:request', sendLogsSnapshot);
+    socket.on('logs:request', () => {
+      if (logsAuthorized && isDebugEnabled(cfg)) {
+        sendLogsSnapshot();
+      }
+    });
 
     socket.on('logs:unsubscribe', () => {
+      logsAuthorized = false;
       socket.leave('logs-ui');
     });
 
@@ -160,4 +196,4 @@ function setupSocketAuth(io) {
   });
 }
 
-module.exports = { setupSocketAuth, authenticateSocket };
+module.exports = { setupSocketAuth, authenticateSocket, createSocketAuthenticator };

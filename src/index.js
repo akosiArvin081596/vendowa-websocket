@@ -2,11 +2,9 @@ require('dotenv').config();
 
 process.env.TZ = process.env.TZ || 'Asia/Manila';
 
-const express = require('express');
-const { createServer } = require('http');
 const config = require('./config');
-const { initializeSocketServer } = require('./socket');
-const createWebhookRoutes = require('./webhook/routes');
+const { createApp } = require('./app');
+const { isDebugEnabled, MIN_ADMIN_TOKEN_LENGTH, MIN_DISTINCT_CHARACTERS } = require('./utils/admin-auth');
 const logger = require('./utils/logger');
 
 // Validate required config
@@ -15,58 +13,16 @@ if (!config.webhookSecret) {
   process.exit(1);
 }
 
+if (config.debugRoutesEnabled && !isDebugEnabled(config)) {
+  logger.warn(`DEBUG_ROUTES_ENABLED is true but ADMIN_TOKEN is missing or weak (it needs at least ${MIN_ADMIN_TOKEN_LENGTH} characters, ${MIN_DISTINCT_CHARACTERS} of them different), so the debug and logs routes stay off.`);
+} else if (isDebugEnabled(config)) {
+  logger.warn('Debug and logs routes are ON (DEBUG_ROUTES_ENABLED=true). They require ADMIN_TOKEN.');
+}
+
 console.log(`[INFO] Laravel API URL: ${config.laravelApiUrl}`);
 
 // Create Express app and HTTP server
-const app = express();
-const httpServer = createServer(app);
-
-// Initialize Socket.io
-const io = initializeSocketServer(httpServer);
-
-// Basic middleware - capture raw body for webhook signature verification
-app.use(express.json({
-  verify: (req, res, buf) => {
-    req.rawBody = buf.toString();
-  }
-}));
-
-// CORS for REST endpoints
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, X-Webhook-Signature');
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
-  next();
-});
-
-// Root endpoint
-app.get('/', (req, res) => {
-  res.json({
-    name: 'Vendora WebSocket Server',
-    version: '1.0.0',
-    status: 'running',
-    endpoints: {
-      websocket: `ws://localhost:${config.port}`,
-      health: '/webhook/health',
-      events: '/webhook/events (POST)',
-    },
-  });
-});
-
-// Webhook routes
-app.use('/webhook', createWebhookRoutes(io));
-
-// Error handler
-app.use((err, req, res, next) => {
-  logger.error('Unhandled error:', err);
-  res.status(500).json({
-    success: false,
-    error: 'Internal server error'
-  });
-});
+const { httpServer } = createApp(config);
 
 // Start server
 httpServer.listen(config.port, () => {

@@ -96,7 +96,8 @@ function handleWebhookEvent(io, event, data) {
   if (formatted) {
     logger.logWithContext('INFO', `[${formatted.tag}] ${formatted.message}`, formatted.context);
   } else {
-    logger.info(`[WEBHOOK] Event: ${event}`, JSON.stringify(data).substring(0, 300));
+    const fields = data && typeof data === 'object' ? Object.keys(data).join(', ') : '';
+    logger.info(`[WEBHOOK] Event: ${event}${fields ? ` (fields: ${fields})` : ''}`);
   }
 
   // Add server timestamp to event data

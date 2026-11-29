@@ -30,6 +30,21 @@ WEBHOOK_SECRET=<shared-secret-with-laravel>
 
 **Important**: `JWT_SECRET` must match your Laravel JWT secret for authentication to work.
 
+### Debug and logs routes
+
+| Variable | Purpose |
+|----------|---------|
+| `DEBUG_ROUTES_ENABLED` | Turns on `/webhook/debug`, `/webhook/logs` and `/webhook/logs/ui`. Off unless set to `true`; keep it off in production. |
+| `ADMIN_TOKEN` | Shared admin token those routes require, at least 32 characters (e.g. `openssl rand -hex 32`). It needs at least 10 different characters; if it is missing, shorter or weaker, the routes stay off. Ten wrong tokens from one address in 15 minutes answer 429 until the window ends. |
+
+- Off: the routes answer 404, like any unknown path.
+- On: `/webhook/debug` and `/webhook/logs` answer 401 unless the request sends the
+  token as `X-Admin-Token: <token>` or `Authorization: Bearer <token>` (compared in
+  constant time). `/webhook/logs/ui` is an empty page that asks for the token; its
+  live log stream checks the token on the socket and disconnects on a wrong one.
+- Log entries are redacted before they're stored: tokens, secrets, passwords,
+  signatures and Bearer, Sanctum and JWT values never come back from the logs.
+
 ## Architecture
 
 ```
@@ -47,9 +62,12 @@ Laravel Backend ──webhook──> Node.js WebSocket Server ──socket.io─
 
 ### REST
 - `GET /` - Server info
-- `GET /webhook/health` - Health check with connection stats
+- `GET /webhook/health` - Health check (public): status and version only
 - `POST /webhook/events` - Receive events from Laravel (requires HMAC signature)
 - `POST /webhook/batch` - Receive multiple events (requires HMAC signature)
+- `GET /webhook/debug` - Connected sockets (needs `DEBUG_ROUTES_ENABLED` and `ADMIN_TOKEN`)
+- `GET /webhook/logs` - Recent redacted logs (needs `DEBUG_ROUTES_ENABLED` and `ADMIN_TOKEN`)
+- `GET /webhook/logs/ui` - Logs viewer page (needs `DEBUG_ROUTES_ENABLED`; asks for `ADMIN_TOKEN`)
 
 ## Event Types
 
@@ -66,6 +84,11 @@ Laravel Backend ──webhook──> Node.js WebSocket Server ──socket.io─
 | `category:deleted` | Category removed |
 
 ## Testing
+
+### Automated tests
+```bash
+npm test
+```
 
 ### Test Health Endpoint
 ```bash
@@ -120,6 +143,7 @@ Deploy to Railway, Render, or any Node.js hosting:
 ## Security Checklist
 
 - [ ] Use strong, random `WEBHOOK_SECRET` (32+ characters)
+- [ ] Keep `DEBUG_ROUTES_ENABLED` off in production; when it's on, set a random `ADMIN_TOKEN` (32+ characters)
 - [ ] Ensure `JWT_SECRET` matches Laravel
 - [ ] Use HTTPS/WSS in production
 - [ ] Set appropriate CORS origins in production

@@ -7,10 +7,10 @@ const { onLog } = require('../utils/log-store');
 /**
  * Initialize Socket.io server
  */
-function initializeSocketServer(httpServer) {
-  const corsOrigins = config.corsOrigins === '*'
+function initializeSocketServer(httpServer, cfg = config) {
+  const corsOrigins = cfg.corsOrigins === '*'
     ? '*'
-    : config.corsOrigins.split(',').map(o => o.trim());
+    : cfg.corsOrigins.split(',').map(o => o.trim());
 
   const io = new Server(httpServer, {
     cors: {
@@ -24,11 +24,12 @@ function initializeSocketServer(httpServer) {
   });
 
   // Setup authentication and handlers
-  setupSocketAuth(io);
+  setupSocketAuth(io, cfg);
 
-  onLog((entry) => {
+  const stopLogStream = onLog((entry) => {
     io.to('logs-ui').emit('logs:new', entry);
   });
+  httpServer.on('close', stopLogStream);
 
   console.log('[INFO] Socket.io server initialized');
 

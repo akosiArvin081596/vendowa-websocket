@@ -1,5 +1,9 @@
 /**
  * Room names and id checks shared by socket auth and event routing.
+ *
+ * - user:<user id>    one platform user.
+ * - store:<vendor id> a vendor's owner and the staff of any of its stores.
+ * - broadcast         every socket, guests included (public events only).
  */
 const PUBLIC_ROOM = 'broadcast';
 
@@ -15,22 +19,32 @@ function normalizeId(value) {
 }
 
 const userRoom = (id) => `user:${id}`;
-const storeRoom = (id) => `store:${id}`;
+const storeRoom = (vendorId) => `store:${vendorId}`;
 
 /**
- * Store ids the API says the user may see: owned stores and assigned stores
- * from /auth/me. Never taken from the client's handshake.
+ * Vendor ids whose store room the user may join, read only from the API's
+ * /auth/me answer (never from the client):
+ * - the user's own id when they own a store or are a vendor (stores.user_id
+ *   is the owner);
+ * - `assigned_stores[].vendor_id` for each store they're staff of. Staff
+ *   removed from a store no longer have it in assigned_stores, so their next
+ *   connection doesn't join.
  */
-function storeIdsFromUser(user) {
+function vendorIdsFromUser(user) {
   const ids = new Set();
-  for (const list of [user && user.stores, user && user.assigned_stores]) {
-    if (!Array.isArray(list)) {
-      continue;
-    }
-    for (const store of list) {
-      const id = normalizeId(store && store.id);
-      if (id) {
-        ids.add(id);
+  if (!user || typeof user !== 'object') {
+    return [];
+  }
+  const ownId = normalizeId(user.id);
+  const ownsStores = Array.isArray(user.stores) && user.stores.length > 0;
+  if (ownId && (ownsStores || user.user_type === 'vendor')) {
+    ids.add(ownId);
+  }
+  if (Array.isArray(user.assigned_stores)) {
+    for (const store of user.assigned_stores) {
+      const vendorId = normalizeId(store && store.vendor_id);
+      if (vendorId) {
+        ids.add(vendorId);
       }
     }
   }
@@ -42,5 +56,5 @@ module.exports = {
   normalizeId,
   userRoom,
   storeRoom,
-  storeIdsFromUser,
+  vendorIdsFromUser,
 };

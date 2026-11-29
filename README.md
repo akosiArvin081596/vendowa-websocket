@@ -71,27 +71,23 @@ Laravel Backend ──webhook──> Node.js WebSocket Server ──socket.io─
 
 ## Event Routing
 
-Each event goes only to the sockets it belongs to:
+A socket gets an event only if its user could read that record through the Vendora API. The rules are `EVENT_ROUTES` in `src/socket/handlers.js`. Rooms:
 
-1. **`_target`** (sent by the API's `WebhookService`): `userId` goes to that user's room, `storeId`/`storeIds` to those stores' rooms. It is removed before the event is sent. A `role` target isn't supported (it would reach every vendor's users).
-2. **No `_target`:** the payload's `user_id`/`vendor_id` (user rooms). A payload's `store_id` is never used, because the API lets only an order's own user read it.
-3. **Neither:** only events on the public allow-list (`PUBLIC_EVENTS` in `src/socket/handlers.js`) go to every socket, guests included.
-4. **Anything else is dropped** and logged, never broadcast.
+- `user:<id>`: one platform user.
+- `store:<vendor id>`: a vendor's owner and the staff of any of its stores.
+- `broadcast`: every socket, guests included (public events only).
 
-Rooms are joined only after the token is checked against the API's `/auth/me`: the user's own room and a room for each store in its `stores` and `assigned_stores`. Rooms are set at connect, so a change of store access applies on the next connection. A store id the client sends in the handshake is ignored. Guests join no private room.
+Sockets join rooms only after the token is checked against the API's `/auth/me`. They join their own `user:` room, `store:<own id>` if they own a store or are a vendor, and `store:<vendor_id>` for each entry in `assigned_stores` that carries a `vendor_id`. Staff removed from a store lose it on their next connection. A store id the client sends in the handshake is ignored, and guests join no private room.
 
-| Event | Routed to |
-|-------|-----------|
-| `notification:created` | `_target.userId` |
-| `payment:created`, `payment:updated` | `_target.userId` |
-| `customer:created`, `customer:updated`, `customer:deleted` | `_target.userId` |
-| `credit_account:created`, `credit_account:updated`, `credit_account:deleted` | `_target.userId` |
-| `cash_transaction:created` | `_target.userId` |
-| `order:created`, `order:updated` | payload `user_id` |
-| `product:created`, `product:updated` | payload `user_id` (the vendor) |
-| `user:login`, `user:logout` | payload `user_id` (that user) |
-| `category:created`, `category:updated`, `category:deleted` | everyone (public allow-list) |
-| `stock:updated`, `product:deleted` | dropped: the API sends no owner or target |
+| Event | Routed to | Why |
+|-------|-----------|-----|
+| `notification:created`, `payment:*`, `customer:*`, `credit_account:*`, `cash_transaction:created` | `user:<_target.userId>` | the API names the recipient |
+| `order:created`, `order:updated` | `user:<user_id>` and `user:<buyer_id>` | the API reads orders only by `user_id` (who rang it up, or the vendor for online orders) and by `buyer_id` (my-orders) |
+| `product:created`, `product:updated`, `product:deleted`, `stock:updated` | `store:<vendor id>` and `user:<user_id>` | the vendor id is `_target.vendorId`, else the payload's `vendor_id`, else `vendor.id`. An inactive product (`is_active: false`) goes in full to its own user only; the store room gets `{ id, is_active }` |
+| `user:login`, `user:logout` | `user:<user_id>` | that user only |
+| `category:created`, `category:updated`, `category:deleted` | `broadcast` | global, public catalogue (GET /categories) |
+
+Anything else, and any event with no recipient (e.g. `stock:updated` or `product:deleted` without a `vendor_id`), is dropped and logged, never broadcast. `_target` is removed before an event is sent.
 
 ## Testing
 

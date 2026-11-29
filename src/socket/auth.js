@@ -2,7 +2,7 @@ const config = require('../config');
 const logger = require('../utils/logger');
 const { getRecentLogs } = require('../utils/log-store');
 const { isDebugEnabled, tokensMatch, getFailureLimiter } = require('../utils/admin-auth');
-const { PUBLIC_ROOM, normalizeId, userRoom, storeRoom, storeIdsFromUser } = require('./rooms');
+const { PUBLIC_ROOM, normalizeId, userRoom, storeRoom, vendorIdsFromUser } = require('./rooms');
 
 /**
  * Validate Sanctum token via Laravel API
@@ -78,7 +78,7 @@ async function authenticateSocket(socket, next, cfg = config) {
     // Attach user info to socket (all from the API's /auth/me answer)
     socket.userId = user.id;
     socket.roomUserId = userId;
-    socket.storeIds = storeIdsFromUser(user);
+    socket.vendorIds = vendorIdsFromUser(user);
     socket.userRole = user.role || user.user_type;
     socket.userEmail = user.email;
     socket.userName = user.name;
@@ -115,8 +115,8 @@ function setupSocketAuth(io, cfg = config) {
     socket.join(PUBLIC_ROOM);
     if (!socket.isGuest) {
       socket.join(userRoom(socket.roomUserId));
-      for (const storeId of socket.storeIds) {
-        socket.join(storeRoom(storeId));
+      for (const vendorId of socket.vendorIds) {
+        socket.join(storeRoom(vendorId));
       }
     }
 

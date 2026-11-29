@@ -117,7 +117,7 @@ function handleWebhookEvent(io, event, data) {
 
   const routed = routeEvent(io, event, enrichedData);
   if (!routed.delivered) {
-    logger.warn(`[WEBHOOK] Dropped ${event}: no target and not a public event`);
+    logger.warn(`[WEBHOOK] Dropped ${event}: no recipient (no target, owner or vendor id)`);
     return { delivered: false, event, reason: 'no_target' };
   }
 

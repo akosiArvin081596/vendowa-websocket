@@ -58,7 +58,7 @@ Laravel Backend ──webhook──> Node.js WebSocket Server ──socket.io─
 ## API Endpoints
 
 ### WebSocket
-- `ws://localhost:3001` - Socket.io connection (requires JWT auth)
+- `ws://localhost:3001` - Socket.io connection (a Sanctum token checked against the API's `/auth/me`; guests get public events only)
 
 ### REST
 - `GET /` - Server info
@@ -69,19 +69,29 @@ Laravel Backend ──webhook──> Node.js WebSocket Server ──socket.io─
 - `GET /webhook/logs` - Recent redacted logs (needs `DEBUG_ROUTES_ENABLED` and `ADMIN_TOKEN`)
 - `GET /webhook/logs/ui` - Logs viewer page (needs `DEBUG_ROUTES_ENABLED`; asks for `ADMIN_TOKEN`)
 
-## Event Types
+## Event Routing
 
-| Event | Description |
-|-------|-------------|
-| `product:created` | New product added |
-| `product:updated` | Product details changed |
-| `product:deleted` | Product removed |
-| `stock:updated` | Stock level changed |
-| `order:created` | New order/sale completed |
-| `order:updated` | Order status changed |
-| `category:created` | New category added |
-| `category:updated` | Category details changed |
-| `category:deleted` | Category removed |
+Each event goes only to the sockets it belongs to:
+
+1. **`_target`** (sent by the API's `WebhookService`): `userId` goes to that user's room, `storeId`/`storeIds` to those stores' rooms. It is removed before the event is sent. A `role` target isn't supported (it would reach every vendor's users).
+2. **No `_target`:** the payload's `user_id`/`vendor_id` (user rooms). A payload's `store_id` is never used, because the API lets only an order's own user read it.
+3. **Neither:** only events on the public allow-list (`PUBLIC_EVENTS` in `src/socket/handlers.js`) go to every socket, guests included.
+4. **Anything else is dropped** and logged, never broadcast.
+
+Rooms are joined only after the token is checked against the API's `/auth/me`: the user's own room and a room for each store in its `stores` and `assigned_stores`. Rooms are set at connect, so a change of store access applies on the next connection. A store id the client sends in the handshake is ignored. Guests join no private room.
+
+| Event | Routed to |
+|-------|-----------|
+| `notification:created` | `_target.userId` |
+| `payment:created`, `payment:updated` | `_target.userId` |
+| `customer:created`, `customer:updated`, `customer:deleted` | `_target.userId` |
+| `credit_account:created`, `credit_account:updated`, `credit_account:deleted` | `_target.userId` |
+| `cash_transaction:created` | `_target.userId` |
+| `order:created`, `order:updated` | payload `user_id` |
+| `product:created`, `product:updated` | payload `user_id` (the vendor) |
+| `user:login`, `user:logout` | payload `user_id` (that user) |
+| `category:created`, `category:updated`, `category:deleted` | everyone (public allow-list) |
+| `stock:updated`, `product:deleted` | dropped: the API sends no owner or target |
 
 ## Testing
 

@@ -2,6 +2,7 @@ const config = require('../config');
 const logger = require('../utils/logger');
 const { getRecentLogs } = require('../utils/log-store');
 const { isDebugEnabled, tokensMatch, getFailureLimiter } = require('../utils/admin-auth');
+const { PUBLIC_ROOM, normalizeId, userRoom, storeRoom, storeIdsFromUser } = require('./rooms');
 
 /**
  * Validate Sanctum token via Laravel API
@@ -36,7 +37,7 @@ async function validateTokenWithLaravel(token, cfg = config) {
 /**
  * Socket.io authentication middleware
  * Validates Sanctum token via Laravel API
- * Allows guest connections for public events (e.g., product updates)
+ * Allows guest connections for public events only (see PUBLIC_EVENTS)
  */
 function createSocketAuthenticator(cfg = config) {
   return (socket, next) => authenticateSocket(socket, next, cfg);
@@ -68,8 +69,16 @@ async function authenticateSocket(socket, next, cfg = config) {
       return next(new Error('Invalid or expired token'));
     }
 
-    // Attach user info to socket
+    const userId = normalizeId(user.id);
+    if (!userId) {
+      console.warn('[WARN] Socket authentication failed: API returned no usable user id');
+      return next(new Error('Invalid or expired token'));
+    }
+
+    // Attach user info to socket (all from the API's /auth/me answer)
     socket.userId = user.id;
+    socket.roomUserId = userId;
+    socket.storeIds = storeIdsFromUser(user);
     socket.userRole = user.role || user.user_type;
     socket.userEmail = user.email;
     socket.userName = user.name;
@@ -100,11 +109,15 @@ function setupSocketAuth(io, cfg = config) {
       isGuest: socket.isGuest,
     };
 
-    // Join rooms
-    socket.join(`user:${socket.userId}`);
-    socket.join('broadcast');
-    if (socket.userRole) {
-      socket.join(`role:${socket.userRole}`);
+    // Everyone gets public events. Private rooms only for sockets the API
+    // authenticated through /auth/me; guests join none. The handshake's own
+    // storeId is ignored: store rooms come from the API's store lists.
+    socket.join(PUBLIC_ROOM);
+    if (!socket.isGuest) {
+      socket.join(userRoom(socket.roomUserId));
+      for (const storeId of socket.storeIds) {
+        socket.join(storeRoom(storeId));
+      }
     }
 
     // Simple connection log for authenticated users only

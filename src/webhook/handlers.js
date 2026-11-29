@@ -1,4 +1,4 @@
-const { broadcastEvent, SYNC_EVENTS } = require('../socket/handlers');
+const { routeEvent, SYNC_EVENTS } = require('../socket/handlers');
 const logger = require('../utils/logger');
 
 /**
@@ -80,10 +80,19 @@ function formatEventLog(event, data) {
   }
 }
 
+const EVENT_NAME = /^[a-z_]{1,40}:[a-z_]{1,40}$/;
+
 /**
- * Handle incoming webhook event and broadcast to connected clients
+ * Handle incoming webhook event and deliver it only to the sockets it
+ * belongs to (see routeEvent). Events with no target that aren't public are
+ * dropped, never broadcast.
  */
 function handleWebhookEvent(io, event, data) {
+  if (typeof event !== 'string' || !EVENT_NAME.test(event)) {
+    logger.warn('Webhook event dropped: invalid event name');
+    return { delivered: false, event: null, reason: 'invalid_event' };
+  }
+
   // Validate event type
   const validEvents = Object.values(SYNC_EVENTS);
 
@@ -96,7 +105,8 @@ function handleWebhookEvent(io, event, data) {
   if (formatted) {
     logger.logWithContext('INFO', `[${formatted.tag}] ${formatted.message}`, formatted.context);
   } else {
-    logger.info(`[WEBHOOK] Event: ${event}`, JSON.stringify(data).substring(0, 300));
+    const fields = data && typeof data === 'object' ? Object.keys(data).join(', ') : '';
+    logger.info(`[WEBHOOK] Event: ${event}${fields ? ` (fields: ${fields})` : ''}`);
   }
 
   // Add server timestamp to event data
@@ -105,12 +115,16 @@ function handleWebhookEvent(io, event, data) {
     _serverTimestamp: Date.now(),
   };
 
-  // Broadcast to all connected clients
-  broadcastEvent(io, event, enrichedData);
+  const routed = routeEvent(io, event, enrichedData);
+  if (!routed.delivered) {
+    logger.warn(`[WEBHOOK] Dropped ${event}: no recipient (no target, owner or vendor id)`);
+    return { delivered: false, event, reason: 'no_target' };
+  }
 
   return {
-    broadcasted: true,
+    delivered: true,
     event,
+    rooms: routed.rooms,
     timestamp: enrichedData._serverTimestamp
   };
 }

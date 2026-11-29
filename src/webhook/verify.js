@@ -6,7 +6,11 @@ const logger = require('../utils/logger');
  * HMAC signature verification middleware
  * Verifies that webhook requests come from authorized source (Laravel)
  */
-function verifySignature(req, res, next) {
+function createVerifySignature(cfg = config) {
+  return (req, res, next) => verify(cfg, req, res, next);
+}
+
+function verify(cfg, req, res, next) {
   const signature = req.headers['x-webhook-signature'];
 
   if (!signature) {
@@ -17,7 +21,7 @@ function verifySignature(req, res, next) {
     });
   }
 
-  if (!config.webhookSecret) {
+  if (!cfg.webhookSecret) {
     logger.error('Webhook secret not configured');
     return res.status(500).json({
       success: false,
@@ -28,7 +32,7 @@ function verifySignature(req, res, next) {
   // Calculate expected signature using raw body (preserves exact JSON from Laravel)
   const payload = req.rawBody || JSON.stringify(req.body);
   const expectedSignature = crypto
-    .createHmac('sha256', config.webhookSecret)
+    .createHmac('sha256', cfg.webhookSecret)
     .update(payload)
     .digest('hex');
 
@@ -38,16 +42,16 @@ function verifySignature(req, res, next) {
     hasRawBody: !!req.rawBody,
   });
 
-  // Compare signatures (timing-safe)
-  const signatureBuffer = Buffer.from(signature, 'hex');
+  // Compare signatures (timing-safe). Only a full 64-character hex digest is
+  // accepted, so trailing characters can't ride along on a valid prefix.
+  const isHexDigest = typeof signature === 'string' && /^[0-9a-f]{64}$/i.test(signature);
+  const signatureBuffer = Buffer.from(isHexDigest ? signature : '', 'hex');
   const expectedBuffer = Buffer.from(expectedSignature, 'hex');
 
-  if (signatureBuffer.length !== expectedBuffer.length ||
+  if (!isHexDigest ||
+      signatureBuffer.length !== expectedBuffer.length ||
       !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) {
-    logger.warn('Webhook rejected: Invalid signature', {
-      received: signature.substring(0, 16) + '...',
-      expected: expectedSignature.substring(0, 16) + '...'
-    });
+    logger.warn('Webhook rejected: Invalid signature');
     return res.status(401).json({
       success: false,
       error: 'Invalid webhook signature'
@@ -72,4 +76,6 @@ function generateSignature(payload) {
     .digest('hex');
 }
 
-module.exports = { verifySignature, generateSignature };
+const verifySignature = createVerifySignature(config);
+
+module.exports = { verifySignature, createVerifySignature, generateSignature };
